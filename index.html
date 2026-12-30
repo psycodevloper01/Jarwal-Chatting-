@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#3b2a8c">
+<title>Jarwal Chatting App</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px system-ui,sans-serif;background:#f3f1fa;color:#1c1830;height:100dvh;display:flex;flex-direction:column}
+header{background:#3b2a8c;color:#fff;padding:14px;display:flex;gap:10px;align-items:center}
+header b{flex:1;font-size:18px}
+header small{display:block;font:13px system-ui;opacity:.8}
+main,section{flex:1;display:flex;flex-direction:column;min-height:0}
+[hidden]{display:none!important}
+input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #c9c3e3}
+button{background:#3b2a8c;color:#fff;border:0}
+#auth,#grp{padding:20px;gap:10px;overflow:auto}
+.row{display:flex;gap:8px;padding:10px}
+.row input{flex:1;min-width:0}
+#list{overflow:auto;flex:1}
+.item{padding:14px;background:#fff;border-bottom:1px solid #e4e0f2}
+.item small{float:right;color:#1a8f55}
+#msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:80%;padding:8px 12px;border-radius:14px;background:#fff;align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
+.m.me{background:#dcd3ff;align-self:flex-end}
+.m small{display:block;font-size:11px;color:#6b6685;text-align:right}
+.seen{color:#0077e6;font-weight:700}
+</style>
+</head>
+<body>
+<header><button id="back" hidden>Wapas</button><b><span id="title">Jarwal Chatting App</span><small id="sub"></small></b><button id="out" hidden>Logout</button></header>
+<main>
+<section id="auth">
+  <input id="name" placeholder="Naam (sirf naye account ke liye)">
+  <input id="email" type="email" placeholder="Email">
+  <input id="pass" type="password" placeholder="Password (kam se kam 6)">
+  <button id="login">Login</button>
+  <button id="signup">Naya account banao</button>
+</section>
+<section id="home" hidden>
+  <div class="row"><input id="femail" type="email" placeholder="Dost ka email"><button id="add">Add friend</button></div>
+  <div class="row"><button id="newgrp">Naya group</button></div>
+  <div id="list"></div>
+</section>
+<section id="grp" hidden>
+  <input id="gname" placeholder="Group ka naam">
+  <div id="picks"></div>
+  <button id="make">Group banao</button>
+</section>
+<section id="chat" hidden>
+  <div id="msgs"></div>
+  <form id="send" class="row"><input id="text" placeholder="Message likho" autocomplete="off" maxlength="2000"><button>Bhejo</button></form>
+</section>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,collection,query,where,orderBy,limitToLast,onSnapshot,serverTimestamp,arrayUnion} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app=initializeApp({
+  apiKey:"AIzaSyDpH5uzr4RxBlr9nuj_csHQTUK2HGukr3k",
+  authDomain:"jarwal-chatting-app.firebaseapp.com",
+  projectId:"jarwal-chatting-app",
+  storageBucket:"jarwal-chatting-app.firebasestorage.app",
+  messagingSenderId:"266668498182",
+  appId:"1:266668498182:web:1e3e54795db8a9ee5e1287"
+});
+const auth=getAuth(app),db=getFirestore(app);
+const $=id=>document.getElementById(id);
+const fail=e=>alert("Error: "+(e.code||e.message));
+let me,users={},chats={},cur=null,msgs=[],subs=[],msgSub,newName="";
+
+function show(v){
+  for(const s of ["auth","home","grp","chat"]) $(s).hidden=s!==v;
+  $("back").hidden=!(v==="chat"||v==="grp");
+  $("out").hidden=v!=="home";
+  if(v!=="chat"){cur=null;msgSub?.();msgSub=null;$("title").textContent="Jarwal Chatting App";$("sub").textContent=""}
+}
+$("back").onclick=()=>{show("home");draw()};
+const em=()=>$("email").value.trim().toLowerCase();
+$("login").onclick=()=>signInWithEmailAndPassword(auth,em(),$("pass").value).catch(fail);
+$("signup").onclick=()=>{
+  newName=$("name").value.trim();
+  if(!newName) return alert("Pehle naam likho");
+  createUserWithEmailAndPassword(auth,em(),$("pass").value).catch(fail);
+};
+const beat=on=>me&&setDoc(doc(db,"users",me.uid),{online:on,last:serverTimestamp()},{merge:true}).catch(()=>{});
+$("out").onclick=async()=>{await beat(false);signOut(auth)};
+document.addEventListener("visibilitychange",()=>beat(!document.hidden));
+setInterval(()=>{if(!document.hidden)beat(true);draw()},30000);
+
+function watchUser(id){
+  if(users[id]) return;
+  users[id]={name:"..."};
+  subs.push(onSnapshot(doc(db,"users",id),s=>{users[id]=s.data()||users[id];draw()},fail));
+}
+onAuthStateChanged(auth,async u=>{
+  subs.forEach(f=>f());subs=[];users={};chats={};me=u;
+  if(!u) return show("auth");
+  try{
+    const ref=doc(db,"users",u.uid);
+    if(!(await getDoc(ref)).exists()||newName){
+      await setDoc(ref,{name:newName||u.email.split("@")[0],friends:[]},{merge:true});
+    }
+    await setDoc(doc(db,"emails",u.email),{uid:u.uid});
+    newName="";
+    await beat(true);
+    watchUser(u.uid);
+    subs.push(onSnapshot(query(collection(db,"chats"),where("members","array-contains",u.uid)),s=>{
+      chats={};
+      s.forEach(d=>{chats[d.id]=d.data({serverTimestamps:"estimate"});chats[d.id].members.forEach(watchUser)});
+      draw();
+    },fail));
+    show("home");
+  }catch(e){fail(e)}
+});
+
+const isOn=u=>u?.online&&u.last&&Date.now()-u.last.toMillis()<70000;
+const other=c=>c.members.find(m=>m!==me.uid);
+const title=c=>c.name||users[other(c)]?.name||"...";
+function el(tag,cls,text){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
+function draw(){
+  if(!me) return;
+  $("list").replaceChildren(...Object.entries(chats).map(([id,c])=>{
+    const d=el("div","item",title(c));
+    if(!c.name&&isOn(users[other(c)])) d.append(el("small","","online"));
+    d.onclick=()=>open(id);
+    return d;
+  }));
+  if(!Object.keys(chats).length) $("list").append(el("div","item","Upar dost ka email daal kar Add friend dabao."));
+  if(cur) drawChat();
+}
+
+$("add").onclick=async()=>{
+  try{
+    const s=await getDoc(doc(db,"emails",$("femail").value.trim().toLowerCase()||"-"));
+    if(!s.exists()) return alert("Is email ka account nahi mila");
+    const f=s.data().uid;
+    if(f===me.uid) return alert("Ye tumhara hi email hai");
+    await updateDoc(doc(db,"users",me.uid),{friends:arrayUnion(f)});
+    const id=[me.uid,f].sort().join("_");
+    await setDoc(doc(db,"chats",id),{members:[me.uid,f].sort()},{merge:true});
+    $("femail").value="";
+    open(id);
+  }catch(e){fail(e)}
+};
+$("newgrp").onclick=()=>{
+  const ids=Object.values(chats).filter(c=>!c.name).map(other);
+  if(!ids.length) return alert("Pehle friend add karo");
+  $("picks").replaceChildren(...ids.map(i=>{
+    const l=el("label","item","");l.style.display="block";
+    const box=document.createElement("input");box.type="checkbox";box.value=i;
+    l.append(box," "+(users[i]?.name||"..."));return l;
+  }));
+  show("grp");
+};
+$("make").onclick=async()=>{
+  const ids=[...document.querySelectorAll("#picks input:checked")].map(b=>b.value);
+  const name=$("gname").value.trim();
+  if(!name||!ids.length) return alert("Naam likho aur dost chuno");
+  try{await addDoc(collection(db,"chats"),{name,members:[me.uid,...ids]});$("gname").value="";show("home")}
+  catch(e){fail(e)}
+};
+
+function open(id){
+  show("chat");cur=id;msgs=[];
+  msgSub=onSnapshot(query(collection(db,"chats",id,"messages"),orderBy("at"),limitToLast(100)),s=>{
+    msgs=s.docs.map(d=>d.data({serverTimestamps:"estimate"}));
+    drawChat(true);
+    if(msgs.length&&msgs.at(-1).from!==me.uid) markSeen();
+  },fail);
+}
+const markSeen=()=>cur&&!document.hidden&&updateDoc(doc(db,"chats",cur),{["read."+me.uid]:serverTimestamp()}).catch(()=>{});
+document.addEventListener("visibilitychange",markSeen);
+function drawChat(scroll){
+  const c=chats[cur];if(!c) return;
+  $("title").textContent=title(c);
+  $("sub").textContent=c.name?c.members.length+" members":isOn(users[other(c)])?"online":"offline";
+  $("msgs").replaceChildren(...msgs.map(m=>{
+    const mine=m.from===me.uid;
+    const d=el("div",mine?"m me":"m",(c.name&&!mine?(users[m.from]?.name||"")+"\n":"")+m.text);
+    const t=el("small","",m.at.toDate().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}));
+    if(mine){
+      const seen=c.members.filter(x=>x!==me.uid).every(x=>c.read?.[x]&&c.read[x].toMillis()>=m.at.toMillis());
+      t.append(el("span",seen?"seen":""," ✓✓"));
+    }
+    d.append(t);return d;
+  }));
+  if(scroll) $("msgs").scrollTop=$("msgs").scrollHeight;
+}
+$("send").onsubmit=e=>{
+  e.preventDefault();
+  const text=$("text").value.trim();
+  if(!text||!cur) return;
+  $("text").value="";
+  addDoc(collection(db,"chats",cur,"messages"),{from:me.uid,text,at:serverTimestamp()}).catch(fail);
+};
+</script>
+</body>
+</html>
