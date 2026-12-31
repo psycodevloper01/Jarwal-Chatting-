@@ -1,10 +1,12 @@
 <!DOCTYPE html>
-<html lang="hi-Latn">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#3b2a8c">
 <title>Jarwal Chatting App</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
 <style>
 *{box-sizing:border-box}
 body{margin:0;font:16px system-ui,sans-serif;background:#f3f1fa;color:#1c1830;height:100dvh;display:flex;flex-direction:column}
@@ -26,31 +28,46 @@ button{background:#3b2a8c;color:#fff;border:0}
 .m.me{background:#dcd3ff;align-self:flex-end}
 .m small{display:block;font-size:11px;color:#6b6685;text-align:right}
 .seen{color:#0077e6;font-weight:700}
+body{background:#f7f8fa;color:#111827}
+header{background:#312e81;box-shadow:0 1px 6px #0003}
+header button{background:#ffffff22;padding:8px 12px;font-size:14px}
+input{border-color:#d1d5db;background:#fff}
+button{background:#4338ca;font-weight:600}
+#auth{justify-content:center;max-width:420px;width:100%;margin:auto}
+#signup{background:#fff;color:#4338ca;border:1px solid #4338ca}
+.item{border-color:#eceef2;padding:16px;font-weight:600}
+.m{box-shadow:0 1px 2px #0002}
+.m.me{background:#e0e7ff}
 </style>
 </head>
 <body>
-<header><button id="back" hidden>Wapas</button><b><span id="title">Jarwal Chatting App</span><small id="sub"></small></b><button id="out" hidden>Logout</button></header>
+<header><button id="back" hidden>Back</button><b><span id="title">Jarwal Chatting App</span><small id="sub"></small></b><button id="out" hidden>Sign out</button></header>
 <main>
 <section id="auth">
-  <input id="name" placeholder="Naam (sirf naye account ke liye)">
+  <input id="name" placeholder="Full name (new accounts only)">
   <input id="email" type="email" placeholder="Email">
-  <input id="pass" type="password" placeholder="Password (kam se kam 6)">
-  <button id="login">Login</button>
-  <button id="signup">Naya account banao</button>
+  <input id="pass" type="password" placeholder="Password (min. 6 characters)">
+  <button id="login">Sign in</button>
+  <button id="signup">Create account</button>
+</section>
+<section id="pick" hidden style="padding:20px;gap:10px;justify-content:center">
+  <b>Choose a username</b>
+  <input id="uname" placeholder="e.g. rahul_01" maxlength="20" autocapitalize="none">
+  <button id="saveu">Save username</button>
 </section>
 <section id="home" hidden>
-  <div class="row"><input id="femail" type="email" placeholder="Dost ka email"><button id="add">Add friend</button></div>
-  <div class="row"><button id="newgrp">Naya group</button></div>
+  <div class="row"><input id="fname" placeholder="Friend’s username" autocapitalize="none"><button id="add">Add friend</button></div>
+  <div class="row"><button id="newgrp">New group</button></div>
   <div id="list"></div>
 </section>
 <section id="grp" hidden>
-  <input id="gname" placeholder="Group ka naam">
+  <input id="gname" placeholder="Group name">
   <div id="picks"></div>
-  <button id="make">Group banao</button>
+  <button id="make">Create group</button>
 </section>
 <section id="chat" hidden>
   <div id="msgs"></div>
-  <form id="send" class="row"><input id="text" placeholder="Message likho" autocomplete="off" maxlength="2000"><button>Bhejo</button></form>
+  <form id="send" class="row"><input id="text" placeholder="Type a message" autocomplete="off" maxlength="2000"><button>Send</button></form>
 </section>
 </main>
 <script type="module">
@@ -69,20 +86,32 @@ const app=initializeApp({
 const auth=getAuth(app),db=getFirestore(app);
 const $=id=>document.getElementById(id);
 const fail=e=>alert("Error: "+(e.code||e.message));
-let me,users={},chats={},cur=null,msgs=[],subs=[],msgSub,newName="";
+let myName="",me,users={},chats={},cur=null,msgs=[],subs=[],msgSub,newName="";
 
 function show(v){
-  for(const s of ["auth","home","grp","chat"]) $(s).hidden=s!==v;
+  for(const s of ["auth","pick","home","grp","chat"]) $(s).hidden=s!==v;
   $("back").hidden=!(v==="chat"||v==="grp");
-  $("out").hidden=v!=="home";
+  $("out").hidden=v!=="home"&&v!=="pick";
   if(v!=="chat"){cur=null;msgSub?.();msgSub=null;$("title").textContent="Jarwal Chatting App";$("sub").textContent=""}
 }
-$("back").onclick=()=>{show("home");draw()};
+const setSub=()=>{$("sub").textContent=myName?"@"+myName:""};
+$("back").onclick=()=>{show("home");setSub();draw()};
+const clean=v=>v.trim().toLowerCase().replace(/^@/,"");
+$("saveu").onclick=async()=>{
+  const n=clean($("uname").value);
+  if(!/^[a-z0-9_]{3,20}$/.test(n)) return alert("Use 3-20 letters, numbers or _");
+  try{
+    if((await getDoc(doc(db,"usernames",n))).exists()) return alert("This username is taken");
+    await setDoc(doc(db,"usernames",n),{uid:me.uid});
+    await setDoc(doc(db,"users",me.uid),{username:n},{merge:true});
+    myName=n;show("home");setSub();draw();
+  }catch(e){fail(e)}
+};
 const em=()=>$("email").value.trim().toLowerCase();
 $("login").onclick=()=>signInWithEmailAndPassword(auth,em(),$("pass").value).catch(fail);
 $("signup").onclick=()=>{
   newName=$("name").value.trim();
-  if(!newName) return alert("Pehle naam likho");
+  if(!newName) return alert("Please enter your name");
   createUserWithEmailAndPassword(auth,em(),$("pass").value).catch(fail);
 };
 const beat=on=>me&&setDoc(doc(db,"users",me.uid),{online:on,last:serverTimestamp()},{merge:true}).catch(()=>{});
@@ -103,7 +132,6 @@ onAuthStateChanged(auth,async u=>{
     if(!(await getDoc(ref)).exists()||newName){
       await setDoc(ref,{name:newName||u.email.split("@")[0],friends:[]},{merge:true});
     }
-    await setDoc(doc(db,"emails",u.email),{uid:u.uid});
     newName="";
     await beat(true);
     watchUser(u.uid);
@@ -112,7 +140,9 @@ onAuthStateChanged(auth,async u=>{
       s.forEach(d=>{chats[d.id]=d.data({serverTimestamps:"estimate"});chats[d.id].members.forEach(watchUser)});
       draw();
     },fail));
-    show("home");
+    const data=(await getDoc(ref)).data();
+    myName=data.username||"";
+    show(myName?"home":"pick");setSub();
   }catch(e){fail(e)}
 });
 
@@ -128,26 +158,26 @@ function draw(){
     d.onclick=()=>open(id);
     return d;
   }));
-  if(!Object.keys(chats).length) $("list").append(el("div","item","Upar dost ka email daal kar Add friend dabao."));
+  if(!Object.keys(chats).length) $("list").append(el("div","item","No chats yet. Enter a friend’s username above and tap Add friend."));
   if(cur) drawChat();
 }
 
 $("add").onclick=async()=>{
   try{
-    const s=await getDoc(doc(db,"emails",$("femail").value.trim().toLowerCase()||"-"));
-    if(!s.exists()) return alert("Is email ka account nahi mila");
+    const s=await getDoc(doc(db,"usernames",clean($("fname").value)||"-"));
+    if(!s.exists()) return alert("No user found with this username");
     const f=s.data().uid;
-    if(f===me.uid) return alert("Ye tumhara hi email hai");
+    if(f===me.uid) return alert("That is your own username");
     await updateDoc(doc(db,"users",me.uid),{friends:arrayUnion(f)});
     const id=[me.uid,f].sort().join("_");
     await setDoc(doc(db,"chats",id),{members:[me.uid,f].sort()},{merge:true});
-    $("femail").value="";
+    $("fname").value="";
     open(id);
   }catch(e){fail(e)}
 };
 $("newgrp").onclick=()=>{
   const ids=Object.values(chats).filter(c=>!c.name).map(other);
-  if(!ids.length) return alert("Pehle friend add karo");
+  if(!ids.length) return alert("Add a friend first");
   $("picks").replaceChildren(...ids.map(i=>{
     const l=el("label","item","");l.style.display="block";
     const box=document.createElement("input");box.type="checkbox";box.value=i;
@@ -158,15 +188,15 @@ $("newgrp").onclick=()=>{
 $("make").onclick=async()=>{
   const ids=[...document.querySelectorAll("#picks input:checked")].map(b=>b.value);
   const name=$("gname").value.trim();
-  if(!name||!ids.length) return alert("Naam likho aur dost chuno");
+  if(!name||!ids.length) return alert("Enter a group name and select friends");
   try{await addDoc(collection(db,"chats"),{name,members:[me.uid,...ids]});$("gname").value="";show("home")}
   catch(e){fail(e)}
 };
 
 function open(id){
   show("chat");cur=id;msgs=[];
-  msgSub=onSnapshot(query(collection(db,"chats",id,"messages"),orderBy("at"),limitToLast(100)),s=>{
-    msgs=s.docs.map(d=>d.data({serverTimestamps:"estimate"}));
+  msgSub=onSnapshot(query(collection(db,"chats",id,"messages"),orderBy("at"),limitToLast(100)),{includeMetadataChanges:true},s=>{
+    msgs=s.docs.map(d=>({...d.data({serverTimestamps:"estimate"}),pending:d.metadata.hasPendingWrites}));
     drawChat(true);
     if(msgs.length&&msgs.at(-1).from!==me.uid) markSeen();
   },fail);
@@ -183,7 +213,7 @@ function drawChat(scroll){
     const t=el("small","",m.at.toDate().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}));
     if(mine){
       const seen=c.members.filter(x=>x!==me.uid).every(x=>c.read?.[x]&&c.read[x].toMillis()>=m.at.toMillis());
-      t.append(el("span",seen?"seen":""," ✓✓"));
+      t.append(el("span",seen?"seen":""," · "+(seen?"Seen":m.pending?"Sending":"Sent")));
     }
     d.append(t);return d;
   }));
